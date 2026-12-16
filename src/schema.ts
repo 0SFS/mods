@@ -33,7 +33,24 @@ export interface ModProvenance {
   noticeFiles?: readonly string[];
 }
 
+/** A bit of an unsigned 32-bit property. Debounce is measured in simulation time. */
+export interface ModWasmFault {
+  bit: number;
+  code: string;
+  message: string;
+  severity: "warn" | "error";
+  details: readonly string[];
+  assertMs: number;
+  clearMs: number;
+}
+export interface ModWasmDiagnostics {
+  maskProperty: string;
+  faults: readonly ModWasmFault[];
+}
 export interface ModWasmEntry {
+  diagnostics?: ModWasmDiagnostics;
+  /** Binary requested switch position. The host mirrors this without creating a pilot edge. */
+  gearRequestProperty?: string;
   /** Path relative to the mod base URL, for example `mod.wasm`. */
   path: string;
   sha256?: string;
@@ -442,6 +459,57 @@ export function inferExecution(manifest: Pick<OsfsModManifest, "wasm" | "js" | "
   return "declarative";
 }
 
+export function validateWasmDiagnostics(entry: ModWasmEntry): void {
+  const { diagnostics: d, gearRequestProperty: gear, readProperties: reads, writeProperties: writes } = entry;
+  const diagnostic = d !== undefined || gear !== undefined;
+  for (const paths of [reads, writes]) {
+    if (!Array.isArray(paths) || (diagnostic && !paths.length) || new Set(paths).size !== paths.length ||
+        paths.some(p => typeof p !== "string" || !p.trim() || p !== p.trim())) throw new Error("Invalid WASM property list");
+  }
+  const reserved = new Set(["view/camera-heading-rad", "view/camera-heading-valid", "environment/terrain-elevation-m",
+    "environment/terrain-valid", "gear/command-sequence", "gear/gear-cmd-norm", "simulation/sim-time-sec"]);
+  if (writes.some(p => reserved.has(p)) || (gear !== undefined && !writes.includes(gear))) {
+    throw new Error("Invalid WASM output ownership");
+  }
+  const parameters = new Set<string>();
+  if ("parameters" in entry && entry.parameters !== undefined) {
+    if (!Array.isArray(entry.parameters)) throw new Error("Invalid WASM parameter list");
+    for (const p of entry.parameters) {
+      if (!p || !reads.includes(p.property) || writes.includes(p.property) ||
+          reserved.has(p.property) || parameters.has(p.property)) {
+        throw new Error("Invalid WASM parameter ownership");
+      }
+      if (typeof p.label !== "string" || !p.label.trim() ||
+          [p.unit, p.description, p.section].some(t => t !== undefined && typeof t !== "string") ||
+          (p.role !== undefined && p.role !== "max-climb-mps" && p.role !== "max-descent-mps") ||
+          ![p.min, p.max, p.step, p.default].every(Number.isFinite) ||
+          p.max <= p.min || p.step <= 0 || !Number.isFinite((p.max - p.min) / p.step) ||
+          p.default < p.min || p.default > p.max) {
+        throw new Error("Invalid WASM parameter definition for " + p.property);
+      }
+      parameters.add(p.property);
+    }
+  }
+  if (d === undefined) return;
+  if (!d || d.maskProperty === gear || !writes.includes(d.maskProperty) || !Array.isArray(d.faults) ||
+      d.faults.length < 1 || d.faults.length > 32) throw new Error("Invalid WASM diagnostics");
+  const bits = new Set<number>();
+  // Host errors use separate codes in the same log and health panel.
+  const codes = new Set(["LOADING", "LOAD", "BUDGET", "DISABLED", "BOUNDS", "TRAP", "STATUS", "NONFINITE", "FRAME"]);
+  for (const f of d.faults) {
+    if (!f || !Number.isInteger(f.bit) || f.bit < 0 || f.bit > 31 || bits.has(f.bit) ||
+        typeof f.code !== "string" || !/^[A-Z][A-Z0-9_]{0,39}$/.test(f.code) || codes.has(f.code) || /^UNKNOWN_BIT_/.test(f.code) ||
+        typeof f.message !== "string" || !f.message.trim() || f.message.length > 160 ||
+        !["warn","error"].includes(f.severity) || !Array.isArray(f.details) || f.details.length > 16 ||
+        new Set(f.details).size !== f.details.length || f.details.some((p: string) => !writes.includes(p)) ||
+        [f.assertMs,f.clearMs].some(t => !Number.isInteger(t) || t < 0 || t > 10000)) {
+      throw new Error("Invalid WASM fault definition");
+    }
+    bits.add(f.bit);
+    codes.add(f.code);
+  }
+}
+
 export function assertManifest(value: unknown): OsfsModManifest {
   if (!value || typeof value !== "object") throw new Error("A mod manifest must be a JSON object.");
   const manifest = value as Partial<OsfsModManifest>;
@@ -455,6 +523,7 @@ export function assertManifest(value: unknown): OsfsModManifest {
   if (typeof manifest.provenance.owner !== "string" || typeof manifest.provenance.repository !== "string" || typeof manifest.provenance.license !== "string") {
     throw new Error("Mod provenance needs an owner, repository and license.");
   }
+  if (manifest.wasm) validateWasmDiagnostics(manifest.wasm);
   const execution = inferExecution(manifest as OsfsModManifest);
   if (manifest.execution !== execution) {
     throw new Error(`Mod ${manifest.id} says execution is ${String(manifest.execution)} but the entries make it ${execution}.`);

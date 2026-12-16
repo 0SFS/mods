@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WASM flight module interface</title>
+<style>
+:root { color-scheme: light dark; --paper: #fff; --ink: #162b37; --muted: #496575; --accent: #075e88; --line: #c6d5de; --fill: #f1f6f8; }
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #101820; --ink: #e0ecf1; --muted: #a4bbc7; --accent: #83d5f3; --line: #3d5260; --fill: #182932; }
+}
+* { box-sizing: border-box; }
+body { margin: auto; max-width: 60rem; padding: clamp(1rem, 4vw, 3rem); font: 1rem/1.6 system-ui, sans-serif; color: var(--ink); background: var(--paper); }
+header { border-bottom: 2px solid var(--accent); padding-bottom: .5rem; }
+header small { color: var(--muted); font-weight: 600; letter-spacing: .045em; }
+h1, h2, h3 { line-height: 1.2; text-wrap: balance; }
+h1 { font-size: clamp(1.85rem, 4.5vw, 2.7rem); margin: .4em 0; }
+h2 { margin: 1.65em 0 .6em; font-size: 1.44rem; }
+a { color: var(--accent); text-underline-offset: .18em; }
+a, td, th, code { overflow-wrap: anywhere; }
+nav { display: flex; flex-wrap: wrap; gap: .4rem 1.35rem; padding: .5rem 0 1rem; }
+p, li { max-width: 88ch; }
+li + li { margin-top: .55em; }
+code, pre { font: .9em/1.5 ui-monospace, monospace; }
+pre, aside { background: var(--fill); border-left: .26rem solid var(--accent); padding: .85rem 1rem; margin: 1em 0; }
+pre { overflow: auto; }
+pre code { font-size: inherit; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; line-height: 1.45; }
+th, td { border: 1px solid var(--line); text-align: left; padding: .6rem .75rem; vertical-align: top; }
+th { background: var(--fill); }
+td:first-child { font-weight: 550; }
+@media (max-width: 38rem) {
+  table { table-layout: fixed; font-size: .89rem; }
+  th, td { padding: .45rem; }
+  th:first-child { width: 36%; }
+  ol, ul { padding-left: 1.3rem; }
+}
+@media print { pre { white-space: pre-wrap; } tr, aside { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<header>
+<small>Mods · Current · ABI v1 · <time datetime="2026-12-16">16 December 2026</time></small>
+<h1>WASM flight module interface</h1>
+</header>
+<main>
+<p>Use <code>wasm</code> in a mod manifest to declare the property slots shared with the flight host. The guest exchanges finite numbers through its own linear memory. The host owns property names, pilot input, validation and presentation.</p>
+<nav aria-label="Contents"><a href="#example">Manifest</a><a href="#ownership">Ownership</a><a href="#faults">Diagnostics</a><a href="#abi">ABI</a><a href="#runner">Failures</a></nav>
+<h2 id="example">A complete example of the wasm field</h2>
+<p>Use the object below as the value of <code>wasm</code>. The example has five inputs and three outputs. A value in <code>readProperties</code> is an input to the guest. A value in <code>writeProperties</code> is an output. Array order is the binary contract, even if the labels or presentation order change.</p>
+<pre><code id="example-json">{
+  "path": "wasm/example.wasm",
+  "readProperties": [
+    "view/camera-heading-rad",
+    "view/camera-heading-valid",
+    "gear/gear-cmd-norm",
+    "gear/command-sequence",
+    "example/limit"
+  ],
+  "writeProperties": [
+    "example/faults",
+    "example/tracking-error",
+    "example/requested-gear"
+  ],
+  "parameters": [{
+    "property": "example/limit",
+    "label": "Tracking tolerance",
+    "unit": "m",
+    "min": 0.5,
+    "max": 5,
+    "step": 0.5,
+    "default": 2
+  }],
+  "gearRequestProperty": "example/requested-gear",
+  "diagnostics": {
+    "maskProperty": "example/faults",
+    "faults": [{
+      "bit": 3,
+      "code": "TRACKING",
+      "message": "Tracking error exceeds tolerance",
+      "severity": "warn",
+      "details": ["example/tracking-error"],
+      "assertMs": 100,
+      "clearMs": 250
+    }]
+  }
+}</code></pre>
+<p>At 120 Hz, twelve consecutive frames of <code>[8, 2.8, 1]</code> assert the example warning with a signed measurement of 2.8 m. Thirty consecutive frames of <code>[0, 1.4, 1]</code> clear it. The last slot asks the host to show the gear switch down. Set an optional <code>sha256</code> to the hexadecimal digest of the actual binary.</p>
+<h2 id="ownership">Ownership and inputs</h2>
+<ul>
+<li>Use unique, nonempty property strings within each list. Remove leading and trailing whitespace. Both lists must be nonempty for diagnostics or a gear request.</li>
+<li>Fly reserves <code>view/camera-heading-rad</code>, <code>view/camera-heading-valid</code>, <code>environment/terrain-elevation-m</code>, <code>environment/terrain-valid</code>, <code>gear/gear-cmd-norm</code>, <code>gear/command-sequence</code> and <code>simulation/sim-time-sec</code>. Guests can read these. The validator rejects them as outputs and tunable parameters.</li>
+<li>A parameter owns one unique input path outside the reserved set and output list. Supply a nonblank label, finite minimum, maximum, positive step and default in range. Require max &gt; min and a finite span divided by step. Optional <code>section</code>, <code>unit</code> and <code>description</code> are strings. An optional <code>role</code> of <code>max-climb-mps</code> or <code>max-descent-mps</code> links a limit to the climb display.</li>
+<li>Declare <code>gearRequestProperty</code> only for a guest that needs to mirror switch state. It names a distinct output from the fault mask and must carry exactly 0 or 1. The pilot command and its sequence remain host inputs.</li>
+<li>Fly rejects conflicting output or parameter owners and duplicate gear owners across modules active on the same aircraft. Aircraft with disjoint scopes can reuse paths.</li>
+</ul>
+<h2 id="faults">Diagnostic fields</h2>
+<p><code>diagnostics.maskProperty</code> must name an output containing an unsigned integer in [0, 4294967295]. A set bit requests an active fault. A clear bit requests recovery. If the guest debounces a condition internally, use zero host delays unless intentional extra delay is required.</p>
+<table><thead><tr><th>Field</th><th>Accepted values</th></tr></thead><tbody>
+<tr><td><code>faults</code></td><td>1 to 32 declarations, each with its own bit and code. Bits are numbered from 0 through 31.</td></tr>
+<tr><td><code>code</code></td><td>Match <code>^[A-Z][A-Z0-9_]{0,39}$</code>. Reserve <code>UNKNOWN_BIT_</code> as a prefix. Host codes are listed below.</td></tr>
+<tr><td><code>message</code> and <code>severity</code></td><td>Nonblank message up to 160 UTF-16 code units. Severity is <code>warn</code> or <code>error</code>.</td></tr>
+<tr><td><code>details</code></td><td>Array of 0 to 16 unique output paths sampled from the same accepted frame. Include the measurements that explain the fault.</td></tr>
+<tr><td><code>assertMs</code> and <code>clearMs</code></td><td>Integer simulation milliseconds from 0 to 10000 inclusive. An interrupted pending transition starts again at zero.</td></tr>
+</tbody></table>
+<p>Reserved codes are <code>LOADING</code>, <code>LOAD</code>, <code>BUDGET</code>, <code>DISABLED</code>, <code>BOUNDS</code>, <code>TRAP</code>, <code>STATUS</code>, <code>NONFINITE</code> and <code>FRAME</code>. An undeclared set bit becomes an immediate error with code <code>UNKNOWN_BIT_N</code>.</p>
+<h2 id="abi">Guest exports and order of operations</h2>
+<pre>memory                  exported WebAssembly.Memory
+_initialize             optional () → void
+osfs_mod_abi_version    () → i32, returns 1
+osfs_mod_init           (sampleRateHz: f64, numInputs: i32, numOutputs: i32) → i32
+osfs_mod_reset          () → void
+osfs_mod_input_ptr      () → i32 byte offset
+osfs_mod_output_ptr     () → i32 byte offset
+osfs_mod_step           (dtSeconds: f64) → i32</pre>
+<p>Use the signatures exercised by the <a href="https://github.com/0SFS/mods/blob/main/tests/wasmRunner.test.ts">runner fixture</a>. JS passes numeric arguments. Use a floating-point timestep. Initialization and step return zero on success. The runner invokes optional <code>_initialize</code> before the version check. On the flight path Fly supplies both slot counts explicitly. A standalone runner without an output count falls back to max(input length, 1) for reads.</p>
+<ol>
+<li>Declare zero imports. Set an explicit maximum on every memory. The total maximum is 256 pages of 64 KiB by default, or 16 MiB. The separate audio limit is 64 pages.</li>
+<li>Return disjoint, 8-byte-aligned input and output byte ranges large enough for the full arrays of Float64 values. Pointers are read before the step. The guest must keep the output range valid at that offset through the call.</li>
+<li>Expect a positive finite timestep. Read all inputs and write every output each tick. The runner reopens memory after the call, so growing memory cannot leave a detached output view. Every output must be finite.</li>
+</ol>
+<h2 id="runner">Failure handling</h2>
+<p>The <a href="https://github.com/0SFS/mods/blob/main/src/wasmRunner.ts">runner</a> throws on an invalid frame. It reports <code>bounds</code>, <code>trap</code>, <code>status</code>, <code>nonfinite</code>, <code>budget</code> and <code>disabled</code> through <code>onRunnerEvent</code> with elapsed milliseconds, strike count and an optional offending index or status. The flight host handles input errors separately.</p>
+<aside>By default, each successful step taking more than 2 ms counts as a strike. An on-time successful step resets the count. Strike three disables the runner and rejects that frame. Reset creates a new instance for a disabled guest, initializes it and calls its reset export. A normal reset retains the instance. Timing measures the guest call after it returns and cannot preempt a blocked call.</aside>
+<p>See the <a href="https://github.com/0SFS/mods/blob/main/src/schema.ts">manifest validator</a> and <a href="https://github.com/0SFS/fly/blob/main/docs/flight-mod-runtime.html">Fly’s session and diagnostics guide</a>. From the linked Fly checkout run <code>npm test -- mods/tests wasmRunner wasmModRuntime modHealth</code>.</p>
+</main>
+</body>
+</html>

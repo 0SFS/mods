@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { validateWasmDiagnostics } from "../src/schema";
 import { assertWasmSandbox, createWasmModRunner } from "../src/wasmRunner";
 
 function uleb(value: number): number[] {
@@ -67,10 +70,26 @@ function sampleModule(): Uint8Array {
 }
 
 describe("sandboxed WASM runner", () => {
+  it("accepts the documented manifest and resolves its sample fault and gear slots", () => {
+    const html = readFileSync(new URL("../docs/wasm-interface.html", import.meta.url), "utf8");
+    const example = html.match(/<code id="example-json">([\s\S]*?)<\/code>/)?.[1];
+    expect(example).toBeDefined();
+    const entry = JSON.parse(example!);
+    validateWasmDiagnostics(entry);
+    const frame = [8, 2.8, 1];
+    const slot = (property: string) => frame[entry.writeProperties.indexOf(property)];
+    const fault = entry.diagnostics.faults[0];
+    expect(entry.readProperties).toHaveLength(5);
+    expect(entry.writeProperties).toHaveLength(frame.length);
+    expect(slot(entry.diagnostics.maskProperty)).toBe(2 ** fault.bit);
+    expect(fault.details.map(slot)).toEqual([2.8]);
+    expect(slot(entry.gearRequestProperty)).toBe(1);
+  });
+
   it("runs the numeric ABI and disables a mod that misses its frame budget", async () => {
     const runner = await createWasmModRunner(sampleModule(), {
       frameBudgetMs: 1,
-      budgetStrikes: 1,
+      budgetStrikes: 2,
       now: (() => {
         let calls = 0;
         return () => {
@@ -81,8 +100,27 @@ describe("sandboxed WASM runner", () => {
     });
     expect(runner.abiVersion).toBe(1);
     expect(runner.step(0.5, [2])).toEqual([2.5]);
+    expect(() => runner.step(0.5, [2])).toThrow(/disabled/);
     expect(runner.disabled).toBe(true);
-    expect(runner.step(1, [9])).toEqual([0]);
+    expect(() => runner.step(1, [9])).toThrow(/disabled/);
+    runner.reset();
+    expect(runner.disabled).toBe(false);
+    expect(runner.step(.25, [1])).toEqual([1.25]);
+    expect(() => runner.step(NaN, [1])).toThrow(/timestep/);
+    expect(() => runner.step(.25, [Infinity])).toThrow(/input/);
+  });
+
+  it("distinguishes omitted guest counts from zero and rejects invalid ABI sizes and rates", async () => {
+    for (const config of [
+      { sampleRateHz: NaN }, { sampleRateHz: -1 }, { numInputs: 1.1 }, { numOutputs: 2 ** 32 },
+    ]) {
+      await expect(createWasmModRunner(sampleModule(), { frameBudgetMs: 2, ...config }))
+        .rejects.toThrow(/runner limits/);
+    }
+    const layout = { numInputs: 0, numOutputs: 1 };
+    const guest = await createWasmModRunner(sampleModule(), { frameBudgetMs: 2, ...layout });
+    expect(guest.step(.25, [])).toEqual([.25]);
+    expect(() => guest.step(.25, [1])).toThrow(/input count/);
   });
 
   it("rejects host imports and an uncapped or oversized memory", () => {
