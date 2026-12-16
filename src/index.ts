@@ -1,7 +1,7 @@
 export { assertManifest, dependencySource, inferExecution, validateWasmDiagnostics } from "./schema";
 export type {
   BodyModData, BodyOrbitData, MissionCompleteWhen, MissionModData, MissionPhaseData, MissionStartData, ModAudioRendererContribution, ModAircraftContribution, ModDependencySpec, ModEngineContribution, ModExecutionMode, ModExternalTankDefinition,
-  ModElectricEngineContribution, ModNativeEngineContribution, ElectricPropellerData, ModJsEntry, ModKind, ModPayloadContribution, ModProvenance, ModStoreDefinition, ModWasmEntry, ModWasmDiagnostics, ModWasmFault, OsfsModManifest,
+  ModElectricEngineContribution, ModNativeEngineContribution, ElectricPropellerData, ModJsEntry, ModKind, ModPayloadContribution, ModProvenance, ModStoreDefinition, ModWasmEntry, ModWasmDiagnostics, ModWasmFault, ModWasmParameter, OsfsModManifest,
   SpaceEarthData, SpaceModData,
 } from "./schema";
 export { normalizeModSource } from "./normalizeModSource";

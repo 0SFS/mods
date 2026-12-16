@@ -26,6 +26,9 @@ export interface WasmModRunnerOptions {
   maxMemoryPages?: number;
   frameBudgetMs?: number;
   budgetStrikes?: number;
+  sampleRateHz?: number;
+  numInputs?: number;
+  numOutputs?: number;
   now?: () => number;
   onDiagnostic?: (message: string) => void;
 }
@@ -34,7 +37,7 @@ export interface WasmModRunner {
   readonly abiVersion: number;
   readonly disabled: boolean;
   reset(): void;
-  step(dtSec: number, inputs: readonly number[]): number[];
+  step(dtSec: number, inputs: ArrayLike<number>): number[];
 }
 
 const text = new TextDecoder();

@@ -33,6 +33,25 @@ export interface ModProvenance {
   noticeFiles?: readonly string[];
 }
 
+export interface ModWasmParameter {
+  /** JSBSim property path written by the Flight Controller tab and read by the WASM module. */
+  readonly property: string;
+  /** Human-readable control label shown in the Flight Controller tab. */
+  readonly label: string;
+  /** Optional section heading grouping related parameters. */
+  readonly section?: string;
+  /** Optional short unit suffix (e.g. "m/s", "deg", "rad/s", "m"). */
+  readonly unit?: string;
+  /** Optional short explanation shown beneath the slider. */
+  readonly description?: string;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly default: number;
+  /** Optional semantic hook so the climb-rate HUD lever reflects edited limits. */
+  readonly role?: "max-climb-mps" | "max-descent-mps";
+}
+
 /** A bit of an unsigned 32-bit property. Debounce is measured in simulation time. */
 export interface ModWasmFault {
   bit: number;
@@ -56,6 +75,8 @@ export interface ModWasmEntry {
   sha256?: string;
   readProperties: readonly string[];
   writeProperties: readonly string[];
+  /** Optional live-tunable flight-controller parameters exposed in the Flight Controller tab. */
+  parameters?: readonly ModWasmParameter[];
 }
 
 export interface ModJsEntry {
